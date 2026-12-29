@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Remote Agent Session Manager</title>
+  <style>
+    :root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#e8edf5;background:#0c111b}*{box-sizing:border-box}body{max-width:1050px;margin:0 auto;padding:36px 20px}h1{font-size:clamp(1.7rem,4vw,2.5rem);margin-bottom:8px}.muted{color:#98a6ba}.panel{background:#141d2b;border:1px solid #263449;border-radius:14px;padding:20px;margin:20px 0}textarea,input{width:100%;background:#0c1420;color:#e8edf5;border:1px solid #34445d;border-radius:8px;padding:12px;font:inherit}textarea{min-height:76px;resize:vertical}button{background:#8ab4ff;color:#08111f;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;margin-top:12px}button.secondary{background:#263449;color:#e8edf5}.tasks{display:grid;gap:10px}.task{padding:14px;border:1px solid #2b3a50;border-radius:10px;cursor:pointer}.task.active{border-color:#8ab4ff}.row{display:flex;justify-content:space-between;gap:12px;align-items:center}.status{font-size:.8rem;border-radius:99px;padding:4px 9px;background:#263449}.logs{white-space:pre-wrap;overflow:auto;max-height:360px;background:#080d15;padding:14px;border-radius:9px;font:13px/1.6 ui-monospace,monospace;min-height:100px}.grid{display:grid;grid-template-columns: minmax(230px, .8fr) minmax(0,1.2fr);gap:18px}@media(max-width:700px){.grid{grid-template-columns:1fr}}code{color:#b8d2ff}
+  </style>
+</head>
+<body>
+  <h1>Remote Agent Session Manager</h1><p class="muted">A task keeps running in the worker, not in this browser tab. Refresh and reconnect whenever you like.</p>
+  <section class="panel"><label for="command">Command (argv JSON array)</label><textarea id="command">["python", "-c", "import time; print('started', flush=True); time.sleep(2); print('done', flush=True)"]</textarea><button id="create">Queue task</button><span id="notice" class="muted" style="margin-left:12px"></span></section>
+  <div class="grid"><section class="panel"><div class="row"><h2>Sessions</h2><button class="secondary" id="refresh">Refresh</button></div><div id="tasks" class="tasks"></div></section>
+  <section class="panel"><div class="row"><h2 id="detail-title">Select a task</h2><span id="status" class="status">—</span></div><p id="command-label" class="muted"></p><pre id="logs" class="logs">Live output appears here.</pre><button class="secondary" id="cancel" disabled>Cancel task</button></section></div>
+<script>
+const $=id=>document.getElementById(id);let selected=null,socket=null;
+const terminal=new Set(['completed','failed','cancelled','interrupted']);
+function showTask(t){$('detail-title').textContent=t.id;$('status').textContent=t.status;$('command-label').textContent=t.command.join(' ');$('logs').textContent=(t.logs||[]).join('\n');$('cancel').disabled=!['queued','running'].includes(t.status);}
+async function refresh(){const response=await fetch('/api/tasks');const tasks=await response.json();$('tasks').innerHTML='';for(const task of tasks){const el=document.createElement('div');el.className='task'+(task.id===selected?' active':'');const row=document.createElement('div');row.className='row';const id=document.createElement('code');id.textContent=task.id.slice(0,8);const state=document.createElement('span');state.className='status';state.textContent=task.status;row.append(id,state);const cmd=document.createElement('p');cmd.className='muted';cmd.textContent=task.command.join(' ');el.append(row,cmd);el.onclick=()=>connect(task.id);$('tasks').append(el);}if(selected){const response=await fetch('/api/tasks/'+selected);if(response.ok)showTask(await response.json());}}
+function connect(id){selected=id;if(socket)socket.close();const scheme=location.protocol==='https:'?'wss':'ws';socket=new WebSocket(`${scheme}://${location.host}/ws/tasks/${id}`);socket.onmessage=event=>{const data=JSON.parse(event.data);if(data.type==='snapshot')showTask(data.task);if(data.type==='log')$('logs').textContent+='\n'+data.line;if(data.type==='status'){$('status').textContent=data.status;$('cancel').disabled=terminal.has(data.status);refresh();}};socket.onclose=()=>{};refresh();}
+$('create').onclick=async()=>{try{const command=JSON.parse($('command').value);if(!Array.isArray(command))throw Error('Command must be a JSON array');const response=await fetch('/api/tasks',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command})});const body=await response.json();if(!response.ok)throw Error(body.detail||'Could not create task');$('notice').textContent='Queued '+body.id.slice(0,8);connect(body.id);}catch(error){$('notice').textContent=error.message;}};
+$('refresh').onclick=refresh;$('cancel').onclick=async()=>{if(!selected)return;await fetch('/api/tasks/'+selected+'/cancel',{method:'POST'});};refresh();
+</script>
+</body></html>
